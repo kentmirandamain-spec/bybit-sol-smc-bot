@@ -36,8 +36,12 @@ An update will not add the line. To switch an existing file, add this one line a
 strategy_variant: kent_fvg_v2
 ```
 
-The dry-run bot reloads `config.yaml` on the next closed bar. The comparison is in
-`reports/kent_fvg_v2_backtest.md`.
+The dry-run bot reloads `config.yaml` on the next closed bar. A long limit is the
+open of the last down 5m candle before the change of character, and the stop is
+that candle's low minus 0.06. A 5m close through the far side of the imbalance,
+before that change of character, cancels the setup. An open trade is closed early
+only when price fills a newer imbalance that is against the position. The comparison
+is in `reports/kent_fvg_v2_backtest.md`.
 
 ## Files
 | File | Purpose |
