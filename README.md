@@ -24,6 +24,21 @@ SL and TP are attached to every order (exchange-side). One position/order at a t
 Optional daily loss limit (`max_daily_loss_usdt`) and max trades per day. Leverage (default 5x)
 and isolated margin are set via the API on start.
 
+This copy's `config.yaml` sets `strategy_variant: kent_fvg_v2` and `dry_run: true`. That
+dry-runs a 1h/4h imbalance fill followed by a 5m close beyond structure, at 5 USDT risk.
+It does not send live orders while `dry_run` is true.
+
+A config that has no `strategy_variant` line keeps the original 1h bias and 15m entry.
+An update will not add the line. To switch an existing file, add this one line and leave
+`dry_run: true`:
+
+```yaml
+strategy_variant: kent_fvg_v2
+```
+
+The dry-run bot reloads `config.yaml` on the next closed bar. The comparison is in
+`reports/kent_fvg_v2_backtest.md`.
+
 ## Files
 | File | Purpose |
 |---|---|

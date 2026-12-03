@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `strategy_variant: kent_fvg_v2` is set in this repository's `config.yaml`. `dry_run` stays true and risk stays 5 USDT, so no live orders are sent. A config file that does not contain `strategy_variant` keeps the original 1h/15m strategy. The updater does not insert that key. Add `strategy_variant: kent_fvg_v2` to switch an existing file. The stop buffer is a flat 0.06 USDT. The comparison is in `reports/kent_fvg_v2_backtest.md`.
+
 ## 1.2.0 - 2026-11-19
 
 - Telegram alerts and commands via the Bot API (long polling, standard library only). Only `TELEGRAM_CHAT_ID` is answered. `/close` needs `/close confirm` within 60 seconds. Settings has a test-message button.

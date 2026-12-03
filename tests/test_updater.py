@@ -432,6 +432,19 @@ class HttpSafetyTests(unittest.TestCase):
             updater.http_get("https://user:pass@api.github.com/repos/x", request=lambda *a: (200, {}, b""))
 
 
+class ConfigMergeTests(unittest.TestCase):
+    def test_update_does_not_insert_strategy_variant(self):
+        user = "dry_run: true\nrisk:\n  risk_usdt: 5.0\n"
+        new = "dry_run: true\nstrategy_variant: kent_fvg_v2\nrisk:\n  risk_usdt: 5.0\nkent_fvg_v2:\n  buffer: 0.06\n"
+        merged, added = updater.merge_config_text(user, new)
+        loaded = yaml.safe_load(merged)
+        self.assertNotIn("strategy_variant", loaded)
+        self.assertNotIn("strategy_variant", added)
+        self.assertEqual(loaded["kent_fvg_v2"]["buffer"], 0.06)
+        self.assertEqual(loaded["risk"]["risk_usdt"], 5.0)
+        self.assertIs(loaded["dry_run"], True)
+
+
 class GitignoreTests(unittest.TestCase):
     def test_user_files_are_ignored(self):
         ignored = subprocess.check_output(

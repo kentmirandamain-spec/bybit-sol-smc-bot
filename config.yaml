@@ -13,6 +13,7 @@ category: linear
 
 htf_interval: 60       # higher timeframe (minutes) for bias / structure
 ltf_interval: 15       # lower timeframe (minutes) for entries
+strategy_variant: kent_fvg_v2   # omit this key to keep the original 1h/15m strategy. Updates do not add the key.
 ltf_bars: 1000         # closed LTF candles loaded each evaluation
 htf_bars: 500          # closed HTF candles loaded each evaluation
 poll_seconds: 20       # how often the loop wakes up
@@ -68,6 +69,15 @@ strategy:
   trail_atr_mult: 1.0
   partial_tp_pct: 0            # 0 = off. 50 = close half at partial_at_r, rest at the target
   partial_at_r: 1.0
+
+# KENT FVG V2 (used only when strategy_variant is kent_fvg_v2) ------------
+# Risk is forced to 5 USDT. dry_run stays true, so this does not send live orders.
+kent_fvg_v2:
+  buffer: 0.06               # USDT beyond the entry candle. Long: low - buffer. Short: high + buffer.
+  choch_bars_1h: 24          # 5m bars allowed after a 1h fill. Not specified by the rule; see the report.
+  choch_bars_4h: 48
+  ob_lookback: 20
+  entry_expiry_bars: 12
 
 # MARKET DATA --------------------------------------------------------------
 # bybit (default, same feed as execution). "okx" is a public fallback feed ONLY

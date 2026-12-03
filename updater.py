@@ -552,6 +552,11 @@ def merge_config_text(user_text: str, new_text: str) -> tuple[str, list[str]]:
         for node in nnodes:
             mine = have.get(node.key)
             if mine is None:
+                # An old config.yaml has no strategy_variant. Leaving the key
+                # absent keeps the original 1h/15m strategy. The update must
+                # not insert kent_fvg_v2 for those files.
+                if parent is None and node.key == "strategy_variant":
+                    continue
                 at = len(user_lines) if parent is None else parent.end
                 start = _comment_start(new_lines, node.line)
                 block = new_lines[start:node.end]
