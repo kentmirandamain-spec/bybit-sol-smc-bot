@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `strategy_variant: kent_fvg_v2` is set in this repository's `config.yaml`. `dry_run` stays true and risk stays 5 USDT, so no live orders are sent. A config file that does not contain `strategy_variant` keeps the original 1h/15m strategy. The updater does not insert that key. Add `strategy_variant: kent_fvg_v2` to switch an existing file. The stop buffer is a flat 0.06 USDT. The comparison is in `reports/kent_fvg_v2_backtest.md`.
+- `strategy_variant: kent_fvg_v2` is set in this repository's `config.yaml`. `dry_run` stays true and risk stays 5 USDT, so no live orders are sent. A config file that does not contain `strategy_variant` keeps the original 1h/15m strategy. The updater does not insert that key. Add `strategy_variant: kent_fvg_v2` to switch an existing file. The stop buffer is a flat 0.06 USDT. A long limit is the open of the last down 5m candle. A 5m close through the far side of the imbalance cancels the setup before the change of character. An open trade is closed early only by a newer imbalance against the position. The comparison is in `reports/kent_fvg_v2_backtest.md`.
 
 ## 1.2.0 - 2026-11-19
 

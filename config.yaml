@@ -74,6 +74,8 @@ strategy:
 # Risk is forced to 5 USDT. dry_run stays true, so this does not send live orders.
 kent_fvg_v2:
   buffer: 0.06               # USDT beyond the entry candle. Long: low - buffer. Short: high + buffer.
+  cancel_close_through: true # a 5m CLOSE past the far side, before the CHoCH, cancels the setup
+  invalidation: against      # against | any_newer | off. against = a new gap back through the trade
   choch_bars_1h: 24          # 5m bars allowed after a 1h fill. Not specified by the rule; see the report.
   choch_bars_4h: 48
   ob_lookback: 20

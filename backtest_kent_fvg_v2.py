@@ -205,9 +205,10 @@ This repository's `config.yaml` sets `strategy_variant: kent_fvg_v2` and leaves 
 - An imbalance is a 3-candle fair value gap on 1h or 4h. It can be used once, the first time a 5m bar trades into it. Trading through the far side still counts as that fill. It is not used again.
 - The fill points to the reversal: a bullish gap looks for a bullish 5m change of character, a bearish gap for a bearish one. The hunt lasts 24 five-minute bars after a 1h fill and 48 after a 4h fill. The rule did not set a timeout; leaving a fill armed forever would attach later, unrelated breaks to it.
 - The change of character is a 5m **close** beyond the last opposite swing. A wick does not count. Swings are 1-bar fractals, so one candle between a break of structure and this close is enough. There is no minimum-candle filter.
-- The limit is the near edge of the last opposite-color 5m candle before that close. The stop is a flat **0.06 USDT** beyond that candle: long stop = candle low − 0.06, short stop = candle high + 0.06. `kent_fvg_v2.buffer` is that number and defaults to 0.06.
-- The target is the closer of an unfilled 1h/4h gap beyond the entry in the trade's direction, and the nearest intact closed 1h/4h candle high above a long or candle low below a short. Intact means no later 5m bar has traded through that high or low.
-- A fill of an imbalance that confirmed after the one that armed the setup cancels a working limit. If the position is already open, that fill closes the trade at the 5m close. If that same bar also hits the stop or the target, the stop or target is counted instead, because those are traded inside the bar and the new fill is only acted on at the close.
+- The limit is the **open** of the last opposite-color 5m candle before that close. On a down candle that open is the top of the body; on an up candle it is the bottom of the body. It is not the wick, and it is not the broken swing. The stop is a flat **0.06 USDT** beyond the wick: long stop = candle low − 0.06, short stop = candle high + 0.06.
+- A 5m candle that **closes** beyond the far side of the imbalance before the change of character confirms cancels the setup (`cancel_close_through: true`). A wick through that side does not. The far side is the bottom of a bullish gap and the top of a bearish gap.
+- The target is the closer of an unfilled 1h/4h gap beyond the entry in the trade's direction, and the nearest intact closed 1h/4h candle high above a long or candle low below a short.
+- An open trade is closed early only when price fills a gap that confirmed **after the fill** and lies **against** the position: a bullish gap entirely below a long, or a bearish gap entirely above a short (`invalidation: against`). Other gaps do not close it. A stop or target on that same bar is counted instead, because those are traded inside the bar.
 
 ## Data
 
@@ -244,8 +245,90 @@ Last 30 days, shipped: {base30.get('n', 0)} trades, average {base30.get('avg_r',
 """
     REPORT.parent.mkdir(parents=True, exist_ok=True)
     REPORT.write_text(text, encoding="utf-8")
+    _example_charts(raw, result, kent_kept, year_start, data_end)
     print(text)
     print(f"wrote {REPORT}", flush=True)
+
+
+def _example_charts(m5, result, kept, year_start, data_end):
+    """One winning and one losing trade, with the entry candle marked."""
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import matplotlib.dates as mdates
+    except Exception as exc:
+        print(f"charts skipped ({exc})", flush=True)
+        return
+    by_ts = {int(s.created_ts): s for s in result.setups}
+    wanted = {"win": None, "loss": None}
+    for row in kept:
+        if not (year_start <= int(row["fill_ts"]) < data_end):
+            continue
+        created = int(str(row["id"]).split(":")[1])
+        setup = by_ts.get(created)
+        if setup is None:
+            continue
+        kind = "win" if row["r_net"] > 0 and row["exit_reason"] == "tp" else (
+            "loss" if row["exit_reason"] == "sl" else None)
+        if kind and wanted[kind] is None:
+            wanted[kind] = (row, setup)
+        if wanted["win"] and wanted["loss"]:
+            break
+    out_dir = REPORT.parent
+    art = Path("/opt/cursor/artifacts")
+    art.mkdir(parents=True, exist_ok=True)
+    for kind, pair in wanted.items():
+        if pair is None:
+            continue
+        row, setup = pair
+        path = out_dir / f"kent_fvg_v2_example_{kind}.png"
+        _draw_trade(plt, mdates, m5, setup, row, path)
+        (art / path.name).write_bytes(path.read_bytes())
+        print(f"chart {path}", flush=True)
+
+
+def _draw_trade(plt, mdates, m5, setup, row, path: Path):
+    j = int(setup.meta["ob_idx"])
+    a = max(0, j - 12)
+    b = min(len(m5) - 1, int(setup.exit_idx) + 4)
+    sl = m5.iloc[a:b + 1].reset_index(drop=True)
+    times = pd.to_datetime(sl["ts"], unit="ms", utc=True).dt.tz_convert("Asia/Manila")
+    x = mdates.date2num(times.dt.to_pydatetime())
+    fig, ax = plt.subplots(figsize=(11, 5.2), dpi=130)
+    fig.patch.set_facecolor("#0e1116")
+    ax.set_facecolor("#0e1116")
+    width = (x[1] - x[0]) * 0.7 if len(x) > 1 else 0.002
+    ob_local = j - a
+    for i, bar in sl.iterrows():
+        up = bar["close"] >= bar["open"]
+        color = "#3dd68c" if up else "#f07178"
+        ax.vlines(x[i], bar["low"], bar["high"], color=color, linewidth=1)
+        ax.bar(x[i], abs(bar["close"] - bar["open"]), bottom=min(bar["open"], bar["close"]),
+               width=width, color=color, zorder=3)
+        if i == ob_local:
+            ax.bar(x[i], abs(bar["close"] - bar["open"]), bottom=min(bar["open"], bar["close"]),
+                   width=width * 1.35, facecolor="none", edgecolor="#f5d76e", linewidth=2, zorder=4)
+    ax.axhspan(setup.meta["fvg_bottom"], setup.meta["fvg_top"], color="#c9a227", alpha=0.25, zorder=0)
+    pad = max(0.15, float(sl["high"].max() - sl["low"].min()) * 0.25)
+    lo = min(float(sl["low"].min()), setup.stop, setup.entry, setup.tp) - pad
+    hi = max(float(sl["high"].max()), setup.stop, setup.entry, setup.tp) + pad
+    ax.set_ylim(lo, hi)
+    ax.axhline(setup.entry, color="#e8eaed", ls="--", lw=1, label=f"entry {setup.entry:.2f} (candle open)")
+    ax.axhline(setup.stop, color="#f07178", ls="--", lw=1, label=f"stop {setup.stop:.2f}")
+    ax.axhline(setup.tp, color="#3dd68c", ls="--", lw=1, label=f"target {setup.tp:.2f}")
+    side = "long" if setup.direction > 0 else "short"
+    when = pd.to_datetime(int(m5["ts"].iloc[setup.created_idx]), unit="ms", utc=True).tz_convert("Asia/Manila")
+    ax.set_title(f"{side} {row['exit_reason']} {row['r_net']:+.2f}R  ·  {when.strftime('%b %d, %Y %I:%M %p')} Manila",
+                 color="#e8eaed")
+    ax.tick_params(colors="#e8eaed")
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%b %d %H:%M", tz=times.dt.tz))
+    ax.legend(facecolor="#0e1116", edgecolor="#444", labelcolor="#e8eaed", fontsize=8)
+    for spine in ax.spines.values():
+        spine.set_color("#444")
+    fig.tight_layout()
+    fig.savefig(path, facecolor=fig.get_facecolor())
+    plt.close(fig)
 
 
 if __name__ == "__main__":

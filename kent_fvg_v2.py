@@ -18,12 +18,21 @@ Rules, including the choices the wording left open:
   shorts). A wick through that level does not count. Swings use one bar on
   each side, so a single candle between a break of structure and the change
   of character is enough. There is no minimum-candle filter.
-- The limit is the near edge of the last opposite-color 5m candle before
-  that close (high of the last down candle for a long, low of the last up
-  candle for a short). It can fill only on a later bar.
-- The stop is the far edge of that same candle plus a flat 0.06 USDT.
+- The limit is the open of the last opposite-color 5m candle before that
+  close. On a down candle the open is the top of the body; on an up candle
+  it is the bottom of the body. The wick high or low is not the limit, and
+  neither is the broken swing. The order can fill only on a later bar.
+- The stop is the wick extreme of that same candle plus a flat 0.06 USDT.
   Long: stop = candle low − 0.06. Short: stop = candle high + 0.06.
   ``kent_fvg_v2.buffer`` is that offset and defaults to 0.06.
+- If ``cancel_close_through`` is true (the default), a 5m candle that
+  CLOSES beyond the far side of the imbalance before the change of character
+  confirms cancels the setup. A wick through the far side does not. The
+  far side of a bullish gap is its bottom; of a bearish gap, its top.
+- While a position is open, ``invalidation: against`` (the default) closes
+  it only when price fills a gap that confirmed after the fill and sits
+  against the trade: a bullish gap entirely below a long, or a bearish gap
+  entirely above a short. Other gaps do not close the trade.
 - The target is the closer of: the near edge of an unfilled 1h/4h gap beyond
   the entry in the trade direction, and the nearest intact closed 1h/4h
   candle high above a long (or candle low below a short). Intact means no
@@ -138,6 +147,31 @@ def filled(gap: Imbalance, high: float, low: float) -> bool:
 def stop_offset(size: float = 0.06) -> float:
     """Flat price offset beyond the entry candle. 0.06 means 0.06 USDT."""
     return float(size)
+
+
+def entry_and_stop(direction: int, open_, high, low, j: int, buffer: float) -> tuple[float, float]:
+    """Limit at the body open. Stop at the wick extreme plus the flat buffer.
+
+    A down candle's open is the top of its body, so a long buys there.
+    An up candle's open is the bottom of its body, so a short sells there.
+    """
+    if direction > 0:
+        return float(open_[j]), float(low[j]) - buffer
+    return float(open_[j]), float(high[j]) + buffer
+
+
+def closes_beyond(gap: Imbalance, close: float) -> bool:
+    """True when the candle close is past the far side of the gap. Wicks do not count."""
+    if gap.direction > 0:
+        return close < gap.bottom
+    return close > gap.top
+
+
+def is_against(direction: int, gap: Imbalance, entry: float) -> bool:
+    """A newly filled gap that is a move back against an open trade."""
+    if direction > 0:
+        return gap.direction > 0 and gap.top < entry
+    return gap.direction < 0 and gap.bottom > entry
 
 
 def last_opposing_candle(direction: int, t: int, open_: np.ndarray, close: np.ndarray,
@@ -280,6 +314,8 @@ def _opts(cfg: dict) -> dict:
     rc = cfg.get("risk") or {}
     return {
         "buffer": float(raw.get("buffer", 0.06)),
+        "cancel_close_through": bool(raw.get("cancel_close_through", True)),
+        "invalidation": str(raw.get("invalidation") or "against"),
         "choch_bars_1h": int(raw.get("choch_bars_1h", 24)),
         "choch_bars_4h": int(raw.get("choch_bars_4h", 48)),
         "ob_lookback": int(raw.get("ob_lookback", 20)),
@@ -303,12 +339,7 @@ def _build(gap: Imbalance, t: int, now: int, o, h, l, c, ts, gaps, levels, qmax,
     if j is None:
         result.skipped_no_ob += 1
         return None
-    if direction > 0:
-        entry_raw, extreme = float(h[j]), float(l[j])
-        stop_raw = extreme - stop_offset(opt["buffer"])
-    else:
-        entry_raw, extreme = float(l[j]), float(h[j])
-        stop_raw = extreme + stop_offset(opt["buffer"])
+    entry_raw, stop_raw = entry_and_stop(direction, o, h, l, j, stop_offset(opt["buffer"]))
     entry = risk.round_price(entry_raw, 0.01)
     stop = risk.round_stop_away(entry, stop_raw, 0.01)
     close = float(c[t])
@@ -338,7 +369,8 @@ def _build(gap: Imbalance, t: int, now: int, o, h, l, c, ts, gaps, levels, qmax,
             "fvg_top": gap.top, "fvg_bottom": gap.bottom,
             "planned_rr": round(abs(tp - entry) / abs(entry - stop), 4),
             "source_tf": gap.tf, "buffer": opt["buffer"],
-            "trigger_confirm": gap.confirm_ts, "ob_idx": j, "exit_reason": None,
+            "trigger_confirm": gap.confirm_ts, "ob_idx": j, "ob_open": float(o[j]),
+            "exit_reason": None,
         },
     )
 
@@ -422,6 +454,26 @@ def replay(m5: pd.DataFrame, h1: pd.DataFrame, h4: pd.DataFrame, cfg: dict) -> R
                 return True
         return False
 
+    def against_filled(setup: Setup) -> bool:
+        """A gap that confirmed after the fill, against the open trade, is being filled."""
+        born = int(ts[setup.fill_idx]) + 5 * 60_000
+        for gap in gaps[:cursor]:
+            if gap.confirm_ts <= born or gap.state != "open":
+                continue
+            if not is_against(setup.direction, gap, setup.entry):
+                continue
+            if filled(gap, float(h[t]), float(l[t])):
+                return True
+        return False
+
+    def should_invalidate(setup: Setup) -> bool:
+        mode = opt["invalidation"]
+        if mode == "off" or setup.status != "filled":
+            return False
+        if mode == "any_newer":
+            return newer_filled(int(setup.meta["trigger_confirm"]))
+        return against_filled(setup)
+
     def arm(gap: Imbalance) -> str:
         nonlocal active, hunt
         if gap.direction not in choch.get(t, []):
@@ -443,22 +495,21 @@ def replay(m5: pd.DataFrame, h1: pd.DataFrame, h4: pd.DataFrame, cfg: dict) -> R
         if active is not None and active.created_idx < t:
             if _sl_tp(active, t, h, l):
                 active = None
-            elif newer_filled(int(active.meta["trigger_confirm"])):
-                if active.status == "pending":
-                    active.status = "invalidated"
-                    active.meta["exit_reason"] = "cancelled"
-                else:
-                    active.status = "invalidated"
-                    active.exit_idx = t
-                    active.exit_price = float(c[t])
-                    active.meta["exit_reason"] = "invalidation"
+            elif should_invalidate(active):
+                active.status = "invalidated"
+                active.exit_idx = t
+                active.exit_price = float(c[t])
+                active.meta["exit_reason"] = "invalidation"
                 active = None
 
-        if hunt is not None and (t > hunt["deadline"] or newer_filled(hunt["gap"].confirm_ts)):
-            hunt["gap"].state = "done"
-            hunt = None
-        elif hunt is not None:
-            if arm(hunt["gap"]) != "wait":
+        if hunt is not None:
+            gap = hunt["gap"]
+            timed_out = t > hunt["deadline"]
+            blown = opt["cancel_close_through"] and gap.direction not in choch.get(t, []) and closes_beyond(gap, float(c[t]))
+            if timed_out or blown:
+                gap.state = "done"
+                hunt = None
+            elif arm(gap) != "wait":
                 hunt = None
 
         if active is not None or hunt is not None:
@@ -477,9 +528,12 @@ def replay(m5: pd.DataFrame, h1: pd.DataFrame, h4: pd.DataFrame, cfg: dict) -> R
         chosen = filled_now[0]
         chosen.state = "open"  # arm() or the hunt owns it; the rest stay consumed
         if arm(chosen) == "wait":
-            window = opt["choch_bars_4h"] if chosen.tf == "4h" else opt["choch_bars_1h"]
-            chosen.state = "hunting"
-            hunt = {"gap": chosen, "deadline": t + window}
+            if opt["cancel_close_through"] and closes_beyond(chosen, float(c[t])):
+                chosen.state = "done"
+            else:
+                window = opt["choch_bars_4h"] if chosen.tf == "4h" else opt["choch_bars_1h"]
+                chosen.state = "hunting"
+                hunt = {"gap": chosen, "deadline": t + window}
     return result
 
 
